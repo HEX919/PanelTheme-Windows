@@ -11,14 +11,11 @@ using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 class Skin {
  static string appId;
- static string Resource(string name){
- using(var r=new StreamReader(typeof(Skin).Assembly.GetManifestResourceStream(name),Encoding.UTF8))return r.ReadToEnd();
- }
  [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
  static System.Drawing.Icon ThemeIcon(){
- if(File.Exists("avatar.png")){
+ if(File.Exists(avatar)){
  try{
- using(var img=System.Drawing.Image.FromFile("avatar.png"))
+ using(var img=System.Drawing.Image.FromFile(avatar))
  using(var bmp=new System.Drawing.Bitmap(img,32,32)){
  var h=bmp.GetHicon();
  try{return (System.Drawing.Icon)System.Drawing.Icon.FromHandle(h).Clone();}finally{DestroyIcon(h);}
@@ -31,6 +28,43 @@ class Skin {
  }
  return System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location);
  }
+ static string title="工作空间",avatar="avatar.png";
+ static string Field(System.Collections.Generic.Dictionary<string,string> config,string key,string fallback){
+ string value;
+ if(!config.TryGetValue(key,out value))return fallback;
+ if(string.IsNullOrWhiteSpace(value)||!System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[\p{L}\p{M}\p{Nd} ._·，！？?-]{1,24}\z"))throw new Exception("请检查 config.json 的 "+key+"（1 至 24 个汉字、字母、数字或简单分隔符）");
+ return value.Trim();
+ }
+ static void Configure(ref string css,ref string labels){
+ var json=new JavaScriptSerializer{MaxJsonLength=16384};
+ var map=File.Exists("config.json")?json.Deserialize<System.Collections.Generic.Dictionary<string,string>>(File.ReadAllText("config.json",Encoding.UTF8)):new System.Collections.Generic.Dictionary<string,string>();
+ if(map==null)throw new Exception("config.json 应为 JSON 对象");
+ title=Field(map,"workName","工作空间");
+ avatar=Field(map,"avatar","avatar.png");
+ if(!avatar.EndsWith(".png",StringComparison.OrdinalIgnoreCase)||avatar.StartsWith("."))throw new Exception("avatar 仅允许同目录 PNG 文件名");
+ if(map.ContainsKey("avatar")&&!File.Exists(avatar))throw new Exception("找不到 "+avatar+"，请放到程序旁边。");
+ css=css.Replace("__HOME__",Field(map,"welcome","今天想做点什么")).Replace("__WORK__",title);
+ labels=labels.Replace("__APP__",Field(map,"appName","对话")).Replace("__WORK__",title).Replace("__DOT__",Field(map,"assistantName","助手")).Replace("__MODEL__",Field(map,"modelPrefix","对话"));
+ }
+ [ComImport,Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface Activation {
+ [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string id,[MarshalAs(UnmanagedType.LPWStr)] string args,uint options,out uint pid);
+ }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+ static extern int GetPackageFamilyName(IntPtr process,ref uint length,StringBuilder name);
+ static Process StartPackage(string family,int port){
+ var manager=(Activation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")));
+ try{
+ uint pid;
+ Marshal.ThrowExceptionForHR(manager.ActivateApplication(appId,"--remote-debugging-address=127.0.0.1 --remote-debugging-port="+port,0,out pid));
+ var process=Process.GetProcessById(checked((int)pid));
+ uint size=256;
+ var actual=new StringBuilder((int)size);
+ int code=GetPackageFamilyName(process.Handle,ref size,actual);
+ if(code!=0||actual.ToString()!=family)throw new Exception("未确认商店程序包身份，已停止换肤。错误码 "+code);
+ return process;
+ }finally{Marshal.ReleaseComObject(manager);}
+ }
  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -40,7 +74,31 @@ class Skin {
  if(current!=IntPtr.Zero && IsWindowVisible(current)&&!IsIconic(current)&&SetForegroundWindow(current))return;
  Process.Start(new ProcessStartInfo(Environment.GetFolderPath(Environment.SpecialFolder.Windows)+@"\explorer.exe",@"shell:AppsFolder\"+appId){UseShellExecute=false});
  }
- static void Tray(Process app,IntPtr h,System.Drawing.Icon icon){
+ static void RequestQuit(Process app,int port){
+ if(app.HasExited)return;
+ string host="127.0.0.1:"+port;
+ var req=(HttpWebRequest)WebRequest.Create("http://"+host+"/json/version");
+ req.Proxy=null;req.AllowAutoRedirect=false;req.Timeout=2500;req.ReadWriteTimeout=2500;
+ Uri uri;
+ using(var response=req.GetResponse())
+ using(var reader=new StreamReader(response.GetResponseStream())){
+ var data=new JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(reader.ReadToEnd());
+ uri=new Uri((string)data["webSocketDebuggerUrl"]);
+ }
+ if(uri.Scheme!="ws"||uri.Authority!=host||!uri.AbsolutePath.StartsWith("/devtools/browser/")||app.HasExited)return;
+ try{
+ using(var socket=new ClientWebSocket())
+ using(var timeout=new CancellationTokenSource(3000)){
+ socket.Options.Proxy=null;
+ socket.ConnectAsync(uri,timeout.Token).GetAwaiter().GetResult();
+ if(app.HasExited)return;
+ var bytes=Encoding.UTF8.GetBytes("{\"id\":1,\"method\":\"Browser.close\"}");
+ socket.SendAsync(new ArraySegment<byte>(bytes),WebSocketMessageType.Text,true,timeout.Token).GetAwaiter().GetResult();
+ socket.ReceiveAsync(new ArraySegment<byte>(new byte[4096]),timeout.Token).GetAwaiter().GetResult();
+ }
+ }finally{app.WaitForExit(1800);}
+ }
+ static void Tray(Process app,int port,System.Drawing.Icon icon){
  using(var tray=new System.Windows.Forms.NotifyIcon())
  using(var menu=new System.Windows.Forms.ContextMenuStrip())
  using(var timer=new System.Windows.Forms.Timer()){
@@ -52,10 +110,31 @@ class Skin {
  try{Activate(app);}
  catch(Exception ex){Console.WriteLine(ex.GetType().Name);}
  });};
- tray.Icon=icon;tray.Text="PanelTheme Windows v1.0.0 · 打开窗口";
+ tray.Icon=icon;tray.Text=""+title+" · PanelTheme 2.0";
  tray.MouseClick+=(s,e)=>{if(e.Button==System.Windows.Forms.MouseButtons.Left)show();};
- menu.Items.Add("打开应用窗口",null,(s,e)=>show());
- menu.Items.Add("移除主题托盘图标",null,(s,e)=>System.Windows.Forms.Application.ExitThread());
+ menu.Items.Add("打开"+title+"窗口",null,(s,e)=>show());
+ var quit=menu.Items.Add("关闭"+title+"");
+ quit.Click+=async (s,e)=>{
+ quit.Enabled=false;
+ try{
+ await System.Threading.Tasks.Task.Run(()=>{
+ try{RequestQuit(app,port);}catch(Exception){}
+ if(!app.HasExited){
+ app.Refresh();
+ if(app.MainWindowHandle!=IntPtr.Zero && app.CloseMainWindow())app.WaitForExit(2200);
+ }
+ });
+ if(!app.HasExited){
+ var answer=System.Windows.Forms.MessageBox.Show("Codex 仍在后台运行。是否强制结束本次启动的 Codex？可能丢失未保存的工作或中断任务。\n\n选“否”仅退出主题托盘，调试端口会随 Codex 继续运行。","关闭"+title+"",System.Windows.Forms.MessageBoxButtons.YesNo,System.Windows.Forms.MessageBoxIcon.Warning,System.Windows.Forms.MessageBoxDefaultButton.Button2);
+ if(answer==System.Windows.Forms.DialogResult.Yes&&!app.HasExited){
+ app.Kill();
+ if(!app.WaitForExit(2500))throw new Exception("进程尚未退出");
+ }
+ }
+ }catch(Exception ex){
+ if(!app.HasExited)System.Windows.Forms.MessageBox.Show("无法确认 Codex 已退出，请从原版托盘检查。\n"+ex.Message,"PanelTheme");
+ }finally{if(!menu.IsDisposed)System.Windows.Forms.Application.ExitThread();}
+ };
  tray.ContextMenuStrip=menu;timer.Interval=750;
  timer.Tick+=(s,e)=>{if(app.HasExited)System.Windows.Forms.Application.ExitThread();};
  timer.Start();tray.Visible=true;
@@ -65,7 +144,18 @@ class Skin {
  static string Query(string exe,string args){
  var p=Process.Start(new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true});
  return p.StandardOutput.ReadToEnd().Trim();}
- [STAThread] static void Main(){try{Run();}catch(Exception e){Console.WriteLine(e.Message);Console.WriteLine("若已启动，请完全退出 Codex 后从原入口打开。按回车关闭。");Environment.ExitCode=1;if(!Console.IsInputRedirected)Console.ReadLine();}}
+ static byte[] Asset(string name){
+ using(var src=typeof(Skin).Assembly.GetManifestResourceStream(name))
+ using(var dst=new MemoryStream()){src.CopyTo(dst);return dst.ToArray();}
+ }
+ static string TextAsset(string name){return Encoding.UTF8.GetString(Asset(name)).TrimStart((char)0xFEFF);}
+ [STAThread] static void Main(string[] args){ if(args.Length==1 && args[0]=="--check"){try{Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);string css=TextAsset("theme.css"),labels=TextAsset("labels.js");Configure(ref css,ref labels);using(var icon=ThemeIcon()){} }catch{Environment.ExitCode=1;}return;}
+ System.Windows.Forms.Application.EnableVisualStyles();
+ bool first;
+ using(var guard=new Mutex(true,@"Local\PanelThemeWindows2",out first)){
+ if(!first)return;
+ try{Run();}catch(Exception e){System.Windows.Forms.MessageBox.Show(e.Message+"\n若桌面应用已启动，请完全退出后重试。","PanelTheme · 启动失败");}
+ }}
  static void Run(){
  Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
  string sys=Environment.SystemDirectory;
@@ -74,39 +164,17 @@ class Skin {
  if(parts.Length!=2)throw new Exception("未找到商店版 Codex");
  appId=parts[0]+"!App";string exe=Path.Combine(parts[1],@"app\ChatGPT.exe");
  if(!File.Exists(exe))throw new Exception("未找到商店版 Codex。");
- if(Array.IndexOf(Environment.GetCommandLineArgs(),"--check")>=0){
- using(var ico=ThemeIcon()){Console.WriteLine("Icon: "+ico.Width+"px");} if(!Resource("theme.css").Contains("ComposerLayoutRoot")||!Resource("labels.js").Contains("MutationObserver"))throw new Exception("Embedded resources missing");
- Console.WriteLine("OK: host and embedded resources");return;}
- Console.WriteLine("PanelTheme Windows v1.0.0  |  已定位 "+exe);
- if(Array.IndexOf(Environment.GetCommandLineArgs(),"--tray")>=0){
- foreach(var p in Process.GetProcessesByName("ChatGPT")){
- try{
- if(p.MainWindowHandle==IntPtr.Zero||!string.Equals(p.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase))continue;
- using(var icon=ThemeIcon()){
- Console.WriteLine("仅托盘模式。保留本窗口。右键头像可退出。");
- Tray(p,p.MainWindowHandle,icon);return;}
- }catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
- }
- Console.WriteLine("请先从任务栏打开现有的 Codex 主窗口，再重试。");Console.ReadLine();return;
- }
- Console.WriteLine("PanelTheme | 仅本次启动。将开启本机随机调试端口，其他本机程序可能控制此会话。仅在可信电脑上使用。");
- Console.WriteLine("按 1 只换肤，按 2 尝试替换窗口图标，按 3 再加独立托盘头像，其他键取消。");
- char key=Console.ReadKey(true).KeyChar;if(key!='1'&&key!='2'&&key!='3')return;
- bool shown=false;
- while(true){
- bool active=false;
  foreach(var proc in Process.GetProcessesByName("ChatGPT")){
- try{if(string.Equals(proc.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase))active=true;}catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
+ try{
+ if(string.Equals(proc.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase)){
+ System.Windows.Forms.MessageBox.Show("请先保存工作，从托盘完全退出当前 ChatGPT 或 Codex，再双击本程序。","PanelTheme · 已有应用在运行");return;
+ }}catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
  }
- if(!active)break;
- if(!shown){Console.WriteLine("正在等待 ChatGPT / Codex 完全退出。请保存工作，从托盘退出应用。按 Esc 取消。");shown=true;}
- if(Console.KeyAvailable&&Console.ReadKey(true).Key==ConsoleKey.Escape)return;
- Thread.Sleep(900);
- }
- string css=Resource("theme.css");
- if(File.Exists("avatar.png")){
- if(new FileInfo("avatar.png").Length>3000000)throw new Exception("avatar.png 超过 3 MB，请缩小图片。");
- using(var image=System.Drawing.Image.FromFile("avatar.png")){
+ string css=TextAsset("theme.css");
+ string labels=TextAsset("labels.js");Configure(ref css,ref labels);
+ if(File.Exists(avatar)){
+ if(new FileInfo(avatar).Length>3000000)throw new Exception("avatar.png 超过 3 MB，请缩小图片。");
+ using(var image=System.Drawing.Image.FromFile(avatar)){
  if(image.Width>4096||image.Height>4096)throw new Exception("请将头像缩小到 4096 像素以内。");
  using(var bmp=new System.Drawing.Bitmap(image,256,256))
  using(var stream=new MemoryStream()){
@@ -114,10 +182,9 @@ class Skin {
  css=css.Replace("avatar.png","data:image/png;base64,"+Convert.ToBase64String(stream.ToArray()));
  }}
  }else css=css.Replace("url(\"avatar.png\")","linear-gradient(135deg,#a2ddff,#4866cd)");
- string labels=Resource("labels.js");
  var js=new JavaScriptSerializer{MaxJsonLength=16000000};
  var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int port=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
- var app=Process.Start(new ProcessStartInfo(exe,"--remote-debugging-address=127.0.0.1 --remote-debugging-port="+port){UseShellExecute=false,WorkingDirectory=Path.GetDirectoryName(exe)});
+ var app=StartPackage(parts[0],port);
  string host="127.0.0.1:"+port;
  Console.WriteLine("已启动桌面进程 PID "+app.Id+"，等待本机端口 "+port);
  var ready=new ManualResetEvent(false);
@@ -136,7 +203,7 @@ class Skin {
  stage="端口已打开，未取得页面列表"; dynamic pages;
  try{using(var wc=new WebClient{Proxy=null,Encoding=Encoding.UTF8})pages=js.DeserializeObject(wc.DownloadString("http://"+host+"/json/list"));}catch(WebException){continue;}
  stage="已连接，未找到 app:// 主页面"; foreach(var page in pages){
- if(page["type"]!="page"||!page["url"].StartsWith("app://-/index.html"))continue;
+ if(page["type"]!="page"||!page["url"].StartsWith("app://"))continue;
  if(done.Contains((string)page["id"]))continue;try{
  Uri u=new Uri(page["webSocketDebuggerUrl"]);if(u.Scheme!="ws"||u.Port!=port||(u.Host!="127.0.0.1"&&u.Host!="localhost"))continue;
  using(var sock=new ClientWebSocket()){
@@ -154,18 +221,40 @@ class Skin {
  }catch(Exception err){if(!verified&&i%10==0)Console.WriteLine(err.GetType().Name);}
  }} }catch(Exception ex){Console.WriteLine(ex.GetType().Name);} });
  worker.IsBackground=true;worker.Start();
- while(!ready.WaitOne(500)){if(!worker.IsAlive||app.HasExited)throw new Exception("未找到可换肤的窗口。");}
+ while(!ready.WaitOne(500)){if(!worker.IsAlive||app.HasExited)throw new Exception("商店入口未能加载主题，可能未传递调试参数。");}
  Console.WriteLine("主题已加载。完全退出 Codex 后调试端口关闭，原入口下次启动恢复。");
- if(key=='2'||key=='3'){
- app.Refresh();var h=app.MainWindowHandle;
+ {
+ IntPtr h=IntPtr.Zero;
+ for(int retry=0;retry<25&&!app.HasExited;retry++){
+ app.Refresh();h=app.MainWindowHandle;if(h!=IntPtr.Zero)break;Thread.Sleep(200);
+ }
  if(h!=IntPtr.Zero){var icon=ThemeIcon();
  IntPtr r;foreach(int n in new[]{0,1})SendMessageTimeout(h,128,(IntPtr)n,icon.Handle,2,1200,out r);
- Console.WriteLine("图标模式请保留此窗口至 Codex 退出。");if(key=='3')Tray(app,h,icon);app.WaitForExit();GC.KeepAlive(icon);}
- else Console.WriteLine("没有可用窗口，已跳过图标。");}
+ try{
+ WindowGroup.Property(h,5,"Local.PanelTheme.Windows2",true);
+ Console.WriteLine("已设置主题独立任务栏分组。");
+ }catch(Exception){Console.WriteLine("独立分组不可用，保留窗口图标。");}
+ Tray(app,port,icon);GC.KeepAlive(icon);return;}
+ else System.Windows.Forms.MessageBox.Show("未找到主窗口，未能应用图标。","PanelTheme");}
 
  Console.WriteLine("保留启动器可为新窗口应用主题。");app.WaitForExit();
  }}
 
 
 
-
+public static class WindowGroup {
+ [StructLayout(LayoutKind.Sequential)] public struct K{public Guid fmt;public uint id;}
+ [StructLayout(LayoutKind.Explicit,Size=24)]public struct V{[FieldOffset(0)]public ushort type;[FieldOffset(8)]public IntPtr data;}
+ [ComImport,Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+ interface Store{void Count(out uint n); void At(uint i,out K k); void GetValue(ref K k,out V v); void SetValue(ref K k,ref V v); void Commit();}
+ [DllImport("shell32.dll")]static extern int SHGetPropertyStoreForWindow(IntPtr w,ref Guid g,[MarshalAs(UnmanagedType.Interface)]out Store store);
+ [DllImport("ole32.dll")]static extern int PropVariantClear(ref V v);
+ public static string Property(IntPtr w,uint id,string val,bool write){
+ var g=typeof(Store).GUID; Store st;Marshal.ThrowExceptionForHR(SHGetPropertyStoreForWindow(w,ref g,out st));
+ K k=new K{fmt=new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"),id=id};
+ V v=new V();
+ try{if(write){if(val!=null){v.type=31;v.data=Marshal.StringToCoTaskMemUni(val);}st.SetValue(ref k,ref v);return val;}
+ st.GetValue(ref k,out v);if(v.type==0)return null;if(v.type!=31)throw new Exception("Unexpected property type: "+v.type);return Marshal.PtrToStringUni(v.data);
+ }finally{PropVariantClear(ref v);Marshal.ReleaseComObject(st);}
+ }
+}

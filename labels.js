@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 (()=>{
 window.__panelObserver?.disconnect();document.querySelectorAll("[data-db-brand]").forEach(e=>e.removeAttribute("data-db-brand"));document.getElementById('db-nav-list')?.remove();
-const models='[data-composer-navigation-target=reasoning]';
+const models='[data-model-selection-label],[class*="ModelPickerTriggerModelText-"],[data-composer-navigation-target="reasoning"] .truncate,[role^="menuitem"] .truncate,[role="option"] .truncate';
 const head='[data-sidebar-navigation-root] [class*="navigation-header"] button[aria-haspopup="menu"],button[aria-label^="切换模式，当前模式"]';
 function update(){
 const nav=document.querySelector('[data-sidebar-navigation-root] nav')||document.querySelector('[data-sidebar-navigation-root]');
@@ -14,7 +14,7 @@ for(const b of buttons){
  const name=label.textContent.trim();
  if(/^(新聊天|新对话|dot)$/i.test(name)){
  group=b.closest('[class*="gap-nav-row-gap"]');
- if(name.toLowerCase()==='dot')label.dataset.dbDot='';label.dataset.dbName=name.toLowerCase()==='dot'?'助手':'新工作任务';
+ if(name.toLowerCase()==='dot')label.dataset.dbDot='';label.dataset.dbName=name.toLowerCase()==='dot'?'__DOT__':'新工作任务';
  }
 }
 if(group&&!group.querySelector('#db-nav-list')){
@@ -43,25 +43,22 @@ if(group&&!group.querySelector('#db-nav-list')){
 
 for(const el of document.querySelectorAll(models)){
  if(el.childElementCount){el.removeAttribute("data-db-model");continue} const t=el.textContent.trim();
- if(!/^GPT[- ]?\d+(?:\.\d+)*(?:[- ][\w.]+)*$/i.test(t)){el.removeAttribute('data-db-model');continue}
- const label=t.replace(/^GPT[- ]?/i,'对话 ').replace(/\b(Astra|Sol|Terra|Luna|Codex|Mini|Nano|Pro)\b/gi,k=>({astra:'群星',sol:'太阳',terra:'大地',luna:'月亮',codex:'工作',mini:'迷你',nano:'微型',pro:'专业'}[k.toLowerCase()]));
+ if(!(/^GPT[- ]?\d+(?:\.\d+)*(?:[- ][\w.]+)*$/i.test(t)||(el.closest('[data-composer-navigation-target],[role=menu],[role=listbox],[data-model-selection-label]')&&/^\d+(?:\.\d+)+(?:[- ](?:Astra|Sol|Terra|Luna|Codex|Mini|Nano|Pro))*$/i.test(t)))){el.removeAttribute('data-db-model');continue}
+ const label=t.replace(/^(?:GPT[- ]?)?/i,'__MODEL__ ').replace(/\b(Astra|Sol|Terra|Luna|Codex|Mini|Nano|Pro)\b/gi,k=>({astra:'群星',sol:'太阳',terra:'大地',luna:'月亮',codex:'工作',mini:'迷你',nano:'微型',pro:'专业'}[k.toLowerCase()]));
  if(el.dataset.dbModel!==label)el.dataset.dbModel=label;
  }
  for(const b of document.querySelectorAll(head)){
  const t=(b.getAttribute('aria-label')||'')+' '+b.textContent;
  if(!/Codex|ChatGPT/i.test(t))continue;
  const el=b.querySelector('span:has(> .sr-only):has(> svg),span.font-sans:has(> svg),span[class*="text-heading-sm"]')||b.querySelector('span');
- if(el)el.dataset.dbBrand=/Codex/i.test(t)?'工作空间':'对话';
+ if(el)el.dataset.dbBrand=/Codex/i.test(t)?'__WORK__':'__APP__';
  }
 }
 let pending=false;
 const obs=new MutationObserver(list=>{
- if(pending||!list.some(m=>m.type==='attributes'||m.target.parentElement?.closest('[data-composer-navigation-target="reasoning"],[role=menu],[role=listbox],[class*="navigation-header"]')||Array.from(m.addedNodes).some(n=>n.nodeType===1&&(n.matches(models+','+head+',[class*=header-]')||n.querySelector('[class*=header-]')||n.querySelector(models+','+head)))))return;
+ if(pending||!list.some(m=>m.type==='attributes'||m.target.parentElement?.closest('[data-model-selection-label],[data-composer-navigation-target="reasoning"],[role=menu],[role=listbox],[class*="navigation-header"]')||Array.from(m.addedNodes).some(n=>n.nodeType===1&&(n.matches(models+','+head+',[class*=header-]')||n.querySelector('[class*=header-]')||n.querySelector(models+','+head)))))return;
  pending=true;setTimeout(()=>{pending=false;update()},90)
 });
 obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['aria-label']});
 window.__panelObserver=obs;update();
 })()
-
-
-

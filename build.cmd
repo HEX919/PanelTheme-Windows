@@ -8,7 +8,7 @@ if not exist "%CSC%" (
  pause
  exit /b 1
 )
-"%CSC%" /nologo /platform:x64 /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:theme.css,theme.css /resource:labels.js,labels.js /out:PanelTheme.exe Skin.cs
+"%CSC%" /nologo /target:winexe /platform:x64 /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:theme.css,theme.css /resource:labels.js,labels.js /out:PanelTheme.exe Skin.cs
 if errorlevel 1 (
  echo Build failed.
  pause
