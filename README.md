@@ -1,4 +1,4 @@
-# PanelTheme Windows 2.0
+# PanelTheme Windows 2.0.1
 
 给 Windows 11 x64 上的微软商店版 Codex 换浅色界面。双击启动，无控制台、无需选模式。通过商店入口保留程序包身份，兼容 Skydive。支持任务栏分组、托盘菜单和两类会话的模型别名。
 
@@ -7,7 +7,7 @@
 ## 安装或从 1.0 升级
 
 1. 在商店版 Codex 完成登录。保存任务，从原生系统托盘完全退出 Codex 和旧启动器。
-2. 在 [最新 Release](https://github.com/HEX919/PanelTheme-Windows/releases/latest) 下载 PanelTheme-Windows-v2.0.0-x64.zip，全部解压到本地可写目录。升级时将原来的 avatar.png 复制到新目录。
+2. 在 [最新 Release](https://github.com/HEX919/PanelTheme-Windows/releases/latest) 下载 PanelTheme-Windows-v2.0.1-x64.zip，全部解压到本地可写目录。升级时将原来的 avatar.png 复制到新目录。
 3. 双击 PanelTheme.exe。默认使用通用名称和渐变图标。只放头像也能用，改配置后需完全退出再启动。
 
 ## 如何改成豆包风格
@@ -29,6 +29,18 @@
 
 4. 确认同一文件夹有 PanelTheme.exe、config.json、avatar.png。双击 EXE，左上角应显示“豆包工作”或“豆包”，dot 显示为“豆宝”。普通聊天的 6.3 Astra 和工作模式的 GPT-6.3 Astra 都应显示“豆包 6.3 群星”。首页、侧栏、浮动头像和系统图标共用一张图，窄窗口可能隐藏浮动头像。
 5. 自定义时可省略任意字段。名称最长 24 字符，支持中文、字母、数字、空格和常用分隔符。头像只填同目录的 PNG 文件名。删掉 config.json 可恢复默认名称。
+
+## 任务栏名称和开始菜单图标
+
+任务栏预览中的默认 ChatGPT 或 Codex 窗口标题跟随 workName，示例中为“豆包工作”。自定义窗口标题会保留。已固定的旧快捷方式有独立的名称和图标。
+
+需要带头像的快捷方式时，在 EXE 所在文件夹打开 PowerShell，执行：
+
+~~~powershell
+.\PanelTheme.exe --shortcut
+~~~
+
+程序只在当前目录创建带头像的快捷方式和配套 ICO，不会启动 Codex。请保留 ICO。将快捷方式复制到开始菜单（Win + R 输入 shell:programs），可自行重命名并固定。换头像后可移走旧的同名 LNK 和 ICO 再生成。已固定的旧磁贴可能需要取消固定后重新固定。
 
 ## 退出与排错
 

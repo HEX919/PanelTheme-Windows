@@ -11,6 +11,37 @@ using System.Web.Script.Serialization;
 using System.Runtime.InteropServices;
 class Skin {
  static string appId;
+ [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode,ExactSpelling=true)]
+ static extern IntPtr SendCaption(IntPtr window,uint msg,IntPtr unused,string text,uint flags,uint timeout,out IntPtr result);
+ static void RefreshCaption(Process app){
+ try{
+ app.Refresh();
+ var window=app.MainWindowHandle;
+ if(window==IntPtr.Zero)return;
+ string current=app.MainWindowTitle;
+ if(current==title || (current!="ChatGPT" && current!="Codex"))return;
+ IntPtr result;
+ SendCaption(window,0x000C,IntPtr.Zero,title,2,200,out result);
+ }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+ }
+ // Create only on explicit request. Never replace an existing shortcut.
+ static void MakeShortcut(){
+ string dir=AppDomain.CurrentDomain.BaseDirectory;
+ string path=Path.Combine(dir,"PanelTheme - "+title+".lnk");
+ string ico=Path.ChangeExtension(path,".ico");
+ if(File.Exists(path)||File.Exists(ico))throw new Exception("同名快捷方式或图标已存在，请先移走旧文件。");
+ if(!File.Exists(avatar))throw new Exception("请先准备头像文件 "+avatar);
+ if(new FileInfo(avatar).Length>3000000)throw new Exception("头像过大");
+ using(var icon=ThemeIcon())
+ using(var output=new FileStream(ico,FileMode.CreateNew,FileAccess.Write))icon.Save(output);
+ dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+ dynamic link=shell.CreateShortcut(path);
+ link.TargetPath=System.Windows.Forms.Application.ExecutablePath;
+ link.WorkingDirectory=dir;
+ link.IconLocation=ico+",0";
+ link.Save();
+ System.Windows.Forms.MessageBox.Show("已创建快捷方式："+path,"PanelTheme");
+ }
  [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
  static System.Drawing.Icon ThemeIcon(){
  if(File.Exists(avatar)){
@@ -110,7 +141,7 @@ class Skin {
  try{Activate(app);}
  catch(Exception ex){Console.WriteLine(ex.GetType().Name);}
  });};
- tray.Icon=icon;tray.Text=""+title+" · PanelTheme 2.0";
+ tray.Icon=icon;tray.Text=""+title+" · PanelTheme 2.0.1";
  tray.MouseClick+=(s,e)=>{if(e.Button==System.Windows.Forms.MouseButtons.Left)show();};
  menu.Items.Add("打开"+title+"窗口",null,(s,e)=>show());
  var quit=menu.Items.Add("关闭"+title+"");
@@ -136,7 +167,8 @@ class Skin {
  }finally{if(!menu.IsDisposed)System.Windows.Forms.Application.ExitThread();}
  };
  tray.ContextMenuStrip=menu;timer.Interval=750;
- timer.Tick+=(s,e)=>{if(app.HasExited)System.Windows.Forms.Application.ExitThread();};
+ RefreshCaption(app);
+ timer.Tick+=(s,e)=>{if(app.HasExited)System.Windows.Forms.Application.ExitThread();else RefreshCaption(app);};
  timer.Start();tray.Visible=true;
  try{System.Windows.Forms.Application.Run();}finally{tray.Visible=false;}
  }}
@@ -149,7 +181,7 @@ class Skin {
  using(var dst=new MemoryStream()){src.CopyTo(dst);return dst.ToArray();}
  }
  static string TextAsset(string name){return Encoding.UTF8.GetString(Asset(name)).TrimStart((char)0xFEFF);}
- [STAThread] static void Main(string[] args){ if(args.Length==1 && args[0]=="--check"){try{Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);string css=TextAsset("theme.css"),labels=TextAsset("labels.js");Configure(ref css,ref labels);using(var icon=ThemeIcon()){} }catch{Environment.ExitCode=1;}return;}
+ [STAThread] static void Main(string[] args){ if(args.Length==1 && (args[0]=="--check" || args[0]=="--shortcut")){try{Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);string css=TextAsset("theme.css"),labels=TextAsset("labels.js");Configure(ref css,ref labels);if(args[0]=="--shortcut")MakeShortcut();else using(var icon=ThemeIcon()){} }catch(Exception e){if(args[0]=="--shortcut")System.Windows.Forms.MessageBox.Show(e.Message,"PanelTheme");Environment.ExitCode=1;}return;}
  System.Windows.Forms.Application.EnableVisualStyles();
  bool first;
  using(var guard=new Mutex(true,@"Local\PanelThemeWindows2",out first)){
